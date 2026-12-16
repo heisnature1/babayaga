@@ -64,5 +64,5 @@ require ROOT_PATH . '/includes/layout/head.php';
       <a class="me" href="<?= url('admin/account.php') ?>"><img src="<?= url('api/avatar.php?n=' . urlencode($A['username'])) ?>" alt=""><div class="hide-sm"><b><?= e($A['full_name']) ?></b><small><span class="role-tag role-<?= $A['role'] ?>"><?= label($A['role']) ?></span></small></div></a>
     </header>
     <main class="content">
-      <?php if ($A['must_change_password']): ?><div class="bb-alert bb-alert-danger"><i class="bi bi-shield-exclamation"></i><span>You are using a <b>default password</b>. <a href="<?= url('admin/account.php') ?>">Change it now</a> before going live.</span></div><?php endif; ?>
+      <?php if ($A['must_change_password']): ?><div class="bb-alert bb-alert-danger"><i class="bi bi-shield-exclamation"></i><span>You are using a <b>temporary bootstrap password</b>. <a href="<?= url('admin/account.php') ?>">Change it now</a> before going live.</span></div><?php endif; ?>
       <?= flashes() ?>
