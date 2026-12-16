@@ -2,7 +2,19 @@
 /** General helpers: escaping, URLs, money, settings, CSRF, auth, rate limits, notifications, audit. */
 
 function e($s): string { return htmlspecialchars((string)($s ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
-function url(string $path = ''): string { return BASE_URL . '/' . ltrim($path, '/'); }
+function url(string $path = ''): string
+{
+    if (str_starts_with($path, 'storage://')) {
+        [$bucket, $object] = array_pad(explode('/', substr($path, 10), 2), 2, '');
+        $encoded = implode('/', array_map('rawurlencode', explode('/', $object)));
+        if ($bucket === 'kyc') return '#';
+        if (SUPABASE_URL !== '' && in_array($bucket, ['avatars', 'evidence', 'games'], true)) {
+            return SUPABASE_URL . '/storage/v1/object/public/' . rawurlencode($bucket) . '/' . $encoded;
+        }
+        return '#';
+    }
+    return BASE_URL . '/' . ltrim($path, '/');
+}
 function asset(string $path): string { return url('assets/' . ltrim($path, '/')); }
 function redirect(string $path): never { header('Location: ' . (preg_match('#^(https?://|/)#', $path) ? $path : url($path))); exit; }
 function money($n): string { return APP_CURRENCY . number_format((float)$n, 2); }
@@ -286,16 +298,53 @@ function prize_breakdown(array $t, ?int $participants = null): array
 function confirmed_count(int $tid): int { return (int)val("SELECT COUNT(*) FROM tournament_registrations WHERE tournament_id = ? AND status = 'confirmed'", [$tid]); }
 function ordinal(int $n): string { $s = ['th', 'st', 'nd', 'rd']; $v = $n % 100; return $n . ($s[($v - 20) % 10] ?? $s[$v] ?? $s[0]); }
 
-/** Safe upload: images (and short video for evidence). Returns relative path or throws. */
+/** Send an object to Supabase Storage using a server-only service key. */
+function supabase_storage_request(string $method, string $bucket, string $object, ?string $body = null, ?string $contentType = null): array
+{
+    if (SUPABASE_URL === '' || SUPABASE_SERVICE_ROLE_KEY === '') {
+        throw new RuntimeException('Persistent upload storage is not configured.');
+    }
+    $encoded = implode('/', array_map('rawurlencode', explode('/', ltrim($object, '/'))));
+    $endpoint = SUPABASE_URL . '/storage/v1/object/' . rawurlencode($bucket) . '/' . $encoded;
+    $headers = ['Authorization: Bearer ' . SUPABASE_SERVICE_ROLE_KEY, 'apikey: ' . SUPABASE_SERVICE_ROLE_KEY];
+    if ($contentType !== null) $headers[] = 'Content-Type: ' . $contentType;
+    if ($method === 'POST' || $method === 'PUT') $headers[] = 'x-upsert: false';
+    $ch = curl_init($endpoint);
+    curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_HTTPHEADER => $headers, CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 45]);
+    if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+    $response = curl_exec($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    $error = curl_error($ch);
+    curl_close($ch);
+    if ($response === false) throw new RuntimeException('Storage request failed: ' . $error);
+    return [$status, (string)$response];
+}
+
+function supabase_storage_download(string $bucket, string $object): string
+{
+    [$status, $body] = supabase_storage_request('GET', $bucket, $object);
+    if ($status !== 200) throw new RuntimeException('Stored file could not be retrieved.');
+    return $body;
+}
+
+/** Safe upload: validate the actual MIME, then store durably in Supabase Storage in production. */
 function save_upload(array $file, string $folder, array $allowed = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'], int $maxMb = 5): string
 {
     if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) throw new RuntimeException('Upload failed.');
-    if ($file['size'] > $maxMb * 1024 * 1024) throw new RuntimeException("File too large (max {$maxMb}MB).");
+    if (($file['size'] ?? 0) > $maxMb * 1024 * 1024) throw new RuntimeException("File too large (max {$maxMb}MB).");
+    if (!in_array($folder, ['avatars', 'evidence', 'games', 'kyc'], true)) throw new RuntimeException('Upload destination is not allowed.');
     $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
     if (!isset($allowed[$mime])) throw new RuntimeException('File type not allowed.');
+    $name = date('Ymd') . '_' . bin2hex(random_bytes(10)) . '.' . $allowed[$mime];
+    if (db_driver() === 'pgsql') {
+        $body = file_get_contents($file['tmp_name']);
+        if ($body === false) throw new RuntimeException('Could not read uploaded file.');
+        [$status] = supabase_storage_request('POST', $folder, $name, $body, $mime);
+        if (!in_array($status, [200, 201], true)) throw new RuntimeException('Could not store file in Supabase Storage (HTTP ' . $status . ').');
+        return 'storage://' . $folder . '/' . $name;
+    }
     $dir = ROOT_PATH . '/uploads/' . $folder;
     if (!is_dir($dir)) mkdir($dir, 0775, true);
-    $name = date('Ymd') . '_' . bin2hex(random_bytes(10)) . '.' . $allowed[$mime];
     if (!move_uploaded_file($file['tmp_name'], $dir . '/' . $name)) throw new RuntimeException('Could not store file.');
     return 'uploads/' . $folder . '/' . $name;
 }

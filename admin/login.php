@@ -52,7 +52,7 @@ require ROOT_PATH . '/includes/layout/head.php'; ?>
       <div class="fld input-icon"><i class="bi bi-key"></i><input class="input" type="password" name="password" placeholder="Password" required></div>
       <button class="btn btn-blue btn-block btn-lg">Sign in <i class="bi bi-arrow-right"></i></button></form>
     <?php if ((int)val('SELECT COUNT(*) FROM admin_users WHERE must_change_password = 1 AND username = ?', ['admin'])): ?>
-      <div class="bb-alert bb-alert-warning mt2 small"><i class="bi bi-key"></i><span>Default login: <b>admin</b> / <b>Admin@12345</b> — change it after first sign-in. (This hint disappears once the password is changed.)</span></div>
+      <div class="bb-alert bb-alert-warning mt2 small"><i class="bi bi-key"></i><span>A bootstrap administrator account is available. Use the credentials provided privately by the site owner and change the password after first sign-in.</span></div>
     <?php endif; ?>
   <?php endif; ?>
 </div></div>
