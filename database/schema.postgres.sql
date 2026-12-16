@@ -432,6 +432,14 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Server-side PHP sessions: browser cookies contain only an opaque session id.
+CREATE TABLE IF NOT EXISTS app_sessions (
+  session_id VARCHAR(128) PRIMARY KEY,
+  session_data TEXT NOT NULL,
+  last_activity BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_sessions_activity ON app_sessions (last_activity);
+
 CREATE INDEX IF NOT EXISTS idx_users_status ON users (status);
 CREATE INDEX IF NOT EXISTS idx_users_created ON users (created_at);
 CREATE INDEX IF NOT EXISTS idx_users_ip ON users (signup_ip);
@@ -461,6 +469,67 @@ CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_logs (action);
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at);
 CREATE INDEX IF NOT EXISTS idx_rl ON rate_limits (rkey, created_at);
 
+-- Restore the allowed values of the original MySQL ENUM columns as PostgreSQL checks.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_users_status' AND conrelid = 'public.users'::regclass) THEN
+    ALTER TABLE public.users ADD CONSTRAINT ck_users_status CHECK (status IN ('active','suspended','banned'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_users_kyc_status' AND conrelid = 'public.users'::regclass) THEN
+    ALTER TABLE public.users ADD CONSTRAINT ck_users_kyc_status CHECK (kyc_status IN ('none','pending','verified','rejected'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_admin_users_role' AND conrelid = 'public.admin_users'::regclass) THEN
+    ALTER TABLE public.admin_users ADD CONSTRAINT ck_admin_users_role CHECK (role IN ('super_admin','finance','moderator','support'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_tournaments_format' AND conrelid = 'public.tournaments'::regclass) THEN
+    ALTER TABLE public.tournaments ADD CONSTRAINT ck_tournaments_format CHECK (format IN ('single_elimination','double_elimination','round_robin','swiss','league'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_tournaments_team_mode' AND conrelid = 'public.tournaments'::regclass) THEN
+    ALTER TABLE public.tournaments ADD CONSTRAINT ck_tournaments_team_mode CHECK (team_mode IN ('1v1','2v2','team'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_tournaments_status' AND conrelid = 'public.tournaments'::regclass) THEN
+    ALTER TABLE public.tournaments ADD CONSTRAINT ck_tournaments_status CHECK (status IN ('draft','pending_approval','open','closed','live','completed','cancelled'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_payment_transactions_purpose' AND conrelid = 'public.payment_transactions'::regclass) THEN
+    ALTER TABLE public.payment_transactions ADD CONSTRAINT ck_payment_transactions_purpose CHECK (purpose IN ('deposit','tournament_entry'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_payment_transactions_method' AND conrelid = 'public.payment_transactions'::regclass) THEN
+    ALTER TABLE public.payment_transactions ADD CONSTRAINT ck_payment_transactions_method CHECK (method IN ('mtn_momo','telecel_cash','at_money','card','wallet'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_payment_transactions_status' AND conrelid = 'public.payment_transactions'::regclass) THEN
+    ALTER TABLE public.payment_transactions ADD CONSTRAINT ck_payment_transactions_status CHECK (status IN ('pending','success','failed','reversed'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_tournament_registrations_status' AND conrelid = 'public.tournament_registrations'::regclass) THEN
+    ALTER TABLE public.tournament_registrations ADD CONSTRAINT ck_tournament_registrations_status CHECK (status IN ('pending_payment','confirmed','cancelled','refunded'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_tournament_participants_status' AND conrelid = 'public.tournament_participants'::regclass) THEN
+    ALTER TABLE public.tournament_participants ADD CONSTRAINT ck_tournament_participants_status CHECK (status IN ('active','eliminated','winner','disqualified'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_matches_status' AND conrelid = 'public.matches'::regclass) THEN
+    ALTER TABLE public.matches ADD CONSTRAINT ck_matches_status CHECK (status IN ('pending','scheduled','live','awaiting_confirmation','awaiting_verification','disputed','completed','walkover'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_disputes_status' AND conrelid = 'public.disputes'::regclass) THEN
+    ALTER TABLE public.disputes ADD CONSTRAINT ck_disputes_status CHECK (status IN ('open','under_review','resolved','rejected'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_wallet_transactions_direction' AND conrelid = 'public.wallet_transactions'::regclass) THEN
+    ALTER TABLE public.wallet_transactions ADD CONSTRAINT ck_wallet_transactions_direction CHECK (direction IN ('debit','credit'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_withdrawals_method' AND conrelid = 'public.withdrawals'::regclass) THEN
+    ALTER TABLE public.withdrawals ADD CONSTRAINT ck_withdrawals_method CHECK (method IN ('mtn_momo','telecel_cash','at_money','bank'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_withdrawals_status' AND conrelid = 'public.withdrawals'::regclass) THEN
+    ALTER TABLE public.withdrawals ADD CONSTRAINT ck_withdrawals_status CHECK (status IN ('pending','approved','completed','rejected'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_prize_distributions_status' AND conrelid = 'public.prize_distributions'::regclass) THEN
+    ALTER TABLE public.prize_distributions ADD CONSTRAINT ck_prize_distributions_status CHECK (status IN ('pending_approval','paid','withheld'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_support_tickets_status' AND conrelid = 'public.support_tickets'::regclass) THEN
+    ALTER TABLE public.support_tickets ADD CONSTRAINT ck_support_tickets_status CHECK (status IN ('open','answered','closed'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_audit_logs_actor_type' AND conrelid = 'public.audit_logs'::regclass) THEN
+    ALTER TABLE public.audit_logs ADD CONSTRAINT ck_audit_logs_actor_type CHECK (actor_type IN ('admin','user','system'));
+  END IF;
+END $$;
+
 -- Maintain MySQL-style automatic updated_at columns.
 CREATE OR REPLACE FUNCTION public.babayaga_set_updated_at() RETURNS TRIGGER AS $$
 BEGIN
@@ -469,8 +538,20 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER gamer_profiles_set_updated_at BEFORE UPDATE ON gamer_profiles FOR EACH ROW EXECUTE FUNCTION public.babayaga_set_updated_at();
-CREATE TRIGGER platform_settings_set_updated_at BEFORE UPDATE ON platform_settings FOR EACH ROW EXECUTE FUNCTION public.babayaga_set_updated_at();
-CREATE TRIGGER leaderboards_set_updated_at BEFORE UPDATE ON leaderboards FOR EACH ROW EXECUTE FUNCTION public.babayaga_set_updated_at();
-CREATE TRIGGER wallets_set_updated_at BEFORE UPDATE ON wallets FOR EACH ROW EXECUTE FUNCTION public.babayaga_set_updated_at();
+DROP TRIGGER IF EXISTS gamer_profiles_set_updated_at ON public.gamer_profiles;
+CREATE TRIGGER gamer_profiles_set_updated_at BEFORE UPDATE ON public.gamer_profiles FOR EACH ROW EXECUTE FUNCTION public.babayaga_set_updated_at();
+DROP TRIGGER IF EXISTS platform_settings_set_updated_at ON public.platform_settings;
+CREATE TRIGGER platform_settings_set_updated_at BEFORE UPDATE ON public.platform_settings FOR EACH ROW EXECUTE FUNCTION public.babayaga_set_updated_at();
+DROP TRIGGER IF EXISTS leaderboards_set_updated_at ON public.leaderboards;
+CREATE TRIGGER leaderboards_set_updated_at BEFORE UPDATE ON public.leaderboards FOR EACH ROW EXECUTE FUNCTION public.babayaga_set_updated_at();
+DROP TRIGGER IF EXISTS wallets_set_updated_at ON public.wallets;
+CREATE TRIGGER wallets_set_updated_at BEFORE UPDATE ON public.wallets FOR EACH ROW EXECUTE FUNCTION public.babayaga_set_updated_at();
+
+-- Never expose application tables through Supabase's public REST API; the PHP server
+-- connects with its server-only PostgreSQL credentials.
+DO $$ DECLARE table_name TEXT; BEGIN
+  FOREACH table_name IN ARRAY ARRAY['users','otp_codes','gamer_profiles','admin_users','platform_settings','games','tournaments','payment_transactions','tournament_registrations','tournament_participants','tournament_brackets','matches','match_results','disputes','leaderboards','wallets','wallet_transactions','withdrawals','prize_distributions','notifications','achievements','user_achievements','promotions','support_tickets','audit_logs','rate_limits','app_sessions'] LOOP
+    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', table_name);
+  END LOOP;
+END $$;
 

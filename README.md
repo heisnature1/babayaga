@@ -78,7 +78,19 @@ Landing page and dashboard · Explore Games · Tournament discovery (filter by g
 5. Plug an SMS gateway into `send_sms_stub()` in `includes/functions.php` (OTP and notifications) and set `SMS_API_URL`. Until then, OTP codes are shown on screen in demo mode.
 6. Use HTTPS. Sessions are httponly/SameSite. CSRF, prepared statements, output escaping and rate limits are already in place.
 
-## 7. cPanel deployment
+## 7. Vercel + Supabase deployment
+
+The application can use Supabase PostgreSQL when `DATABASE_URL` is set; without it, local XAMPP continues to use the MySQL defaults. The Vercel entry point is a guarded PHP router (`api/router.php`); private source directories and the destructive installer are not web-routable. The runtime uses the community `vercel-php` runtime.
+
+1. Apply `database/schema.postgres.sql` to a **new, empty** Supabase project, then run `database/storage.setup.sql`. The app schema enables RLS with no public policies: the PHP server must connect with the private database connection URL, not a browser key.
+2. Seed the catalog and settings with `DATABASE_URL=... php database/bootstrap_production.php`. Do not run the demo installer or `seed_demo()` against production. To create the first admin in the same command, set `ADMIN_BOOTSTRAP_USERNAME`, `ADMIN_BOOTSTRAP_EMAIL`, and a unique 16+ character `ADMIN_BOOTSTRAP_PASSWORD` in that trusted shell. The script never prints the password.
+3. Set `DATABASE_URL` in Vercel to the Supabase PostgreSQL connection string (prefer Supabase's transaction pooler for serverless; keep the password secret). Also set long random `APP_SECRET` and `WEBHOOK_SECRET`, `APP_DEBUG=false`, `SUPABASE_URL`, and the server-only `SUPABASE_SERVICE_ROLE_KEY`. Never expose the service key in browser code or commit these values. Redeploy after changing environment variables.
+4. `avatars`, `games`, and `evidence` are public-read Storage buckets; `kyc` is private and is only served through the authenticated admin viewer. Uploads fail closed when Storage credentials are missing. PostgreSQL-backed PHP sessions survive separate serverless invocations.
+5. Test with a Vercel preview before promoting production. The platform is in simulated payment mode by default; real-money operation still requires Hubtel credentials and the compliance approval described above.
+
+`vercel.json` routes PHP requests to the runtime and ordinary assets through Vercel's static file handler. Keep `install.php` disabled on hosted environments; it remains intended only for local MySQL installations.
+
+## 8. cPanel deployment
 
 Upload the folder (or its contents) to `public_html/`, create a MySQL database and user in cPanel, put the credentials in `config/config.php`, then run `install.php` once and delete it. The `.htaccess` files block `config/`, `includes/`, `database/` and KYC uploads, and stop PHP from running in `uploads/`.
 

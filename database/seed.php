@@ -11,7 +11,7 @@ const DEFAULT_ADMINS = [
     ['support',   'Support Agent',       'support@babayaga-egames.local',   'Support@123',     'support'],
 ];
 
-function seed_base(): void
+function seed_base(bool $createDefaultAdmins = true): void
 {
     $settings = [
         'real_money_enabled' => '0', 'regulator_name' => '', 'license_reference' => '', 'license_approved_on' => '',
@@ -23,9 +23,11 @@ function seed_base(): void
     ];
     foreach ($settings as $k => $v) q('INSERT IGNORE INTO platform_settings (skey, svalue) VALUES (?,?)', [$k, $v]);
 
-    foreach (DEFAULT_ADMINS as [$u, $n, $e, $p, $r]) {
-        q('INSERT IGNORE INTO admin_users (username, full_name, email, password_hash, role, must_change_password) VALUES (?,?,?,?,?,1)',
-          [$u, $n, $e, password_hash($p, PASSWORD_DEFAULT), $r]);
+    if ($createDefaultAdmins) {
+        foreach (DEFAULT_ADMINS as [$u, $n, $e, $p, $r]) {
+            q('INSERT IGNORE INTO admin_users (username, full_name, email, password_hash, role, must_change_password) VALUES (?,?,?,?,?,1)',
+              [$u, $n, $e, password_hash($p, PASSWORD_DEFAULT), $r]);
+        }
     }
 
     $games = [

@@ -1,0 +1,17 @@
+{
+  "functions": {
+    "api/router.php": {
+      "runtime": "vercel-php@0.9.0",
+      "maxDuration": 60
+    }
+  },
+  "routes": [
+    { "src": "^/$", "dest": "/api/router.php" },
+    { "src": "^/admin/?$", "dest": "/api/router.php" },
+    { "src": "/(config|includes|database|uploads)(/.*)?$", "status": 404 },
+    { "src": "/install\\.php$", "status": 404 },
+    { "src": "/.*\\.php$", "dest": "/api/router.php" },
+    { "handle": "filesystem" },
+    { "src": "/(.*)", "dest": "/api/router.php" }
+  ]
+}
